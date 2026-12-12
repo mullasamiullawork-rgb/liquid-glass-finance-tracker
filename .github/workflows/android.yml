@@ -1,0 +1,94 @@
+name: Android CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: android-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Enable pnpm
+        run: |
+          corepack enable
+          corepack prepare pnpm@10.8.1 --activate
+          pnpm --version
+
+      - name: Install and test web app
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm test
+          pnpm run build
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - name: Android SDK
+        uses: android-actions/setup-android@v3
+        with:
+          packages: 'platform-tools platforms;android-36 build-tools;36.0.0'
+
+      - name: Sync Capacitor Android
+        run: npx cap sync android
+
+      - name: Gradle setup
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Build debug APK
+        working-directory: android
+        env:
+          GF_VERSION_CODE: ${{ 10000 + github.run_number }}
+          GF_VERSION_NAME: 1.0.${{ github.run_number }}-debug
+        run: |
+          chmod +x gradlew
+          ./gradlew --no-daemon testDebugUnitTest assembleDebug
+
+      - name: Verify APK
+        env:
+          GF_VERSION_CODE: ${{ 10000 + github.run_number }}
+        run: |
+          APK=$(find android/app/build/outputs/apk/debug -name '*.apk' | head -n 1)
+          test -n "$APK"
+          test -s "$APK"
+          mkdir -p dist-apk
+          cp "$APK" dist-apk/LiquidGlassFinance-debug.apk
+          unzip -l dist-apk/LiquidGlassFinance-debug.apk | grep -q 'classes.dex'
+          CERT=$($ANDROID_HOME/build-tools/36.0.0/apksigner verify --print-certs dist-apk/LiquidGlassFinance-debug.apk | grep -i 'SHA-256' | head -n1 | awk '{print $NF}' | tr -d ':')
+          echo "Signing cert SHA-256: $CERT"
+          test "$CERT" = "a4d562908912046c3aa1590c37996c13dcac5b7c25f36ca71d2740279c1507ab"
+          $ANDROID_HOME/build-tools/36.0.0/aapt2 dump badging dist-apk/LiquidGlassFinance-debug.apk | grep -q "package: name='com.samiulla.liquidglassfinance'"
+          $ANDROID_HOME/build-tools/36.0.0/aapt2 dump badging dist-apk/LiquidGlassFinance-debug.apk | grep -q "versionCode='$GF_VERSION_CODE'"
+          sha256sum dist-apk/LiquidGlassFinance-debug.apk
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: LiquidGlassFinance-debug
+          path: dist-apk/LiquidGlassFinance-debug.apk
+          if-no-files-found: error
+
+      - name: Publish debug-latest release
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: debug-latest
+          name: Latest debug build
+          prerelease: true
+          files: dist-apk/LiquidGlassFinance-debug.apk
