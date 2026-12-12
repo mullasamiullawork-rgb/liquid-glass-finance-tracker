@@ -54,17 +54,16 @@ jobs:
 
       - name: Build debug APK
         working-directory: android
-        env:
-          GF_VERSION_CODE: ${{ 10000 + github.run_number }}
-          GF_VERSION_NAME: 1.0.${{ github.run_number }}-debug
         run: |
+          export GF_VERSION_CODE=$((10000 + ${{ github.run_number }}))
+          export GF_VERSION_NAME="1.0.${{ github.run_number }}-debug"
+          echo "versionCode=$GF_VERSION_CODE versionName=$GF_VERSION_NAME"
           chmod +x gradlew
           ./gradlew --no-daemon testDebugUnitTest assembleDebug
 
       - name: Verify APK
-        env:
-          GF_VERSION_CODE: ${{ 10000 + github.run_number }}
         run: |
+          GF_VERSION_CODE=$((10000 + ${{ github.run_number }}))
           APK=$(find android/app/build/outputs/apk/debug -name '*.apk' | head -n 1)
           test -n "$APK"
           test -s "$APK"
